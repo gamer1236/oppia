@@ -4354,6 +4354,32 @@ class DecoratorForAcceptingSuggestionTests(test_utils.GenericTestBase):
                 expected_status_int=404,
             )
 
+    def test_user_without_review_rights_falls_back_for_translation_suggestion(
+        self,
+    ) -> None:
+        self.login(self.VIEWER_EMAIL)
+        with self.swap(self, 'testapp', self.mock_testapp):
+            response = self.get_json(
+                '/mock_accept_suggestion/%s/%s'
+                % (self.EXPLORATION_ID, self.suggestion_id_2)
+            )
+        self.assertEqual(response['suggestion_id'], self.suggestion_id_2)
+        self.assertEqual(response['target_id'], self.EXPLORATION_ID)
+        self.logout()
+
+    def test_user_without_review_rights_falls_back_for_question_suggestion(
+        self,
+    ) -> None:
+        self.login(self.VIEWER_EMAIL)
+        with self.swap(self, 'testapp', self.mock_testapp):
+            response = self.get_json(
+                '/mock_accept_suggestion/%s/%s'
+                % (self.EXPLORATION_ID, self.suggestion_id_3)
+            )
+        self.assertEqual(response['suggestion_id'], self.suggestion_id_3)
+        self.assertEqual(response['target_id'], self.EXPLORATION_ID)
+        self.logout()
+
 
 class ViewReviewableSuggestionsTests(test_utils.GenericTestBase):
     """Tests for can_view_reviewable_suggestions decorator."""
@@ -5764,6 +5790,59 @@ class StoryViewerAsLoggedInUserTests(test_utils.GenericTestBase):
                 expected_status_int=404,
             )
 
+    def test_guest_cannot_access_story(self) -> None:
+        self.logout()
+        with self.swap(self, 'testapp', self.mock_testapp):
+            response = self.get_json(
+                '/mock_story_data/staging/topic/%s' % self.story_url_fragment,
+                expected_status_int=401,
+            )
+        self.assertEqual(
+            response['error'], 'You must be logged in to access this resource.'
+        )
+
+    def test_user_can_access_story_when_topic_has_multiple_stories(
+        self,
+    ) -> None:
+        other_topic_id = topic_fetchers.get_new_topic_id()
+        other_story_id = story_services.get_new_story_id()
+        target_story_id = story_services.get_new_story_id()
+        self.save_new_story(
+            other_story_id,
+            self.admin_id,
+            other_topic_id,
+            url_fragment='other-story-frag',
+        )
+        self.save_new_story(
+            target_story_id,
+            self.admin_id,
+            other_topic_id,
+            url_fragment='target-story-frag',
+        )
+        subtopic_1 = topic_domain.Subtopic.create_default_subtopic(
+            1, 'Subtopic Title 1', 'sub-frag-two'
+        )
+        subtopic_1.skill_ids = ['skill_id_1']
+        self.save_new_topic(
+            other_topic_id,
+            self.admin_id,
+            name='Other Topic',
+            abbreviated_name='Other Topic',
+            url_fragment='other-topic',
+            canonical_story_ids=[other_story_id, target_story_id],
+            subtopics=[subtopic_1],
+            next_subtopic_id=2,
+        )
+        topic_services.publish_topic(other_topic_id, self.admin_id)
+        topic_services.publish_story(
+            other_topic_id, target_story_id, self.admin_id
+        )
+        with self.swap(self, 'testapp', self.mock_testapp):
+            self.get_json(
+                '/mock_story_data/staging/other-topic/target-story-frag',
+                expected_status_int=200,
+            )
+
 
 class StoryViewerTests(test_utils.GenericTestBase):
     """Tests for decorator can_access_story_viewer_page."""
@@ -5977,6 +6056,47 @@ class StoryViewerTests(test_utils.GenericTestBase):
             self.get_json(
                 '/mock_story_data/staging/topic/story-no-topic-guest',
                 expected_status_int=404,
+            )
+
+    def test_can_access_story_when_topic_has_multiple_stories(self) -> None:
+        other_topic_id = topic_fetchers.get_new_topic_id()
+        other_story_id = story_services.get_new_story_id()
+        target_story_id = story_services.get_new_story_id()
+        self.save_new_story(
+            other_story_id,
+            self.admin_id,
+            other_topic_id,
+            url_fragment='other-story-frag-guest',
+        )
+        self.save_new_story(
+            target_story_id,
+            self.admin_id,
+            other_topic_id,
+            url_fragment='target-story-frag-guest',
+        )
+        subtopic_1 = topic_domain.Subtopic.create_default_subtopic(
+            1, 'Subtopic Title 1', 'sub-frag-guest'
+        )
+        subtopic_1.skill_ids = ['skill_id_1']
+        self.save_new_topic(
+            other_topic_id,
+            self.admin_id,
+            name='Other Topic Guest',
+            abbreviated_name='Other Topic Guest',
+            url_fragment='other-topic-guest',
+            canonical_story_ids=[other_story_id, target_story_id],
+            subtopics=[subtopic_1],
+            next_subtopic_id=2,
+        )
+        topic_services.publish_topic(other_topic_id, self.admin_id)
+        topic_services.publish_story(
+            other_topic_id, target_story_id, self.admin_id
+        )
+        with self.swap(self, 'testapp', self.mock_testapp):
+            self.get_json(
+                '/mock_story_data/staging/other-topic-guest/'
+                'target-story-frag-guest',
+                expected_status_int=200,
             )
 
 
@@ -7199,6 +7319,33 @@ class EditQuestionDecoratorTests(test_utils.GenericTestBase):
         self.assertEqual(response['error'], error_msg)
         self.logout()
 
+    def test_topic_manager_cannot_edit_question_with_unlinked_skill(
+        self,
+    ) -> None:
+        self.save_new_skill('skill_2', self.admin_id)
+        unlinked_topic_id = topic_fetchers.get_new_topic_id()
+        self.save_new_topic(
+            topic_id=unlinked_topic_id,
+            owner_id=self.admin_id,
+            name='unlinked_topic',
+            abbreviated_name='unlinked_topic',
+            url_fragment='unlinked-topic',
+            uncategorized_skill_ids=['skill_2'],
+        )
+        self.set_topic_managers([self.user_b], unlinked_topic_id)
+        self.login(self.user_b_email)
+        user_id_b = self.get_user_id_from_email(self.user_b_email)
+        with self.swap(self, 'testapp', self.mock_testapp):
+            response = self.get_json(
+                '/mock_edit_question/%s' % self.question_id,
+                expected_status_int=401,
+            )
+        error_msg = (
+            '%s does not have enough rights to edit the question.' % user_id_b
+        )
+        self.assertEqual(response['error'], error_msg)
+        self.logout()
+
 
 class ViewQuestionEditorDecoratorTests(test_utils.GenericTestBase):
     """Tests the decorator can_view_question_editor."""
@@ -8407,6 +8554,30 @@ class DecoratorForUpdatingSuggestionTests(test_utils.GenericTestBase):
                 expected_status_int=400,
             )
         self.assertEqual(response['error'], 'Invalid suggestion type.')
+        self.logout()
+
+    def test_unsupported_contributor_suggestion_type_cannot_be_updated(
+        self,
+    ) -> None:
+        self.login(self.en_language_reviewer)
+        contributor_types_swap = self.swap(
+            feconf,
+            'CONTRIBUTOR_DASHBOARD_SUGGESTION_TYPES',
+            [
+                feconf.SUGGESTION_TYPE_TRANSLATE_CONTENT,
+                feconf.SUGGESTION_TYPE_ADD_QUESTION,
+                feconf.SUGGESTION_TYPE_EDIT_STATE_CONTENT,
+            ],
+        )
+        testapp_swap = self.swap(self, 'testapp', self.mock_testapp)
+        with contributor_types_swap, testapp_swap:
+            response = self.get_json(
+                '/mock/%s' % self.edit_state_suggestion_id,
+                expected_status_int=401,
+            )
+        self.assertEqual(
+            response['error'], 'You are not allowed to update the suggestion.'
+        )
         self.logout()
 
 
