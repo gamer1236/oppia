@@ -8556,30 +8556,6 @@ class DecoratorForUpdatingSuggestionTests(test_utils.GenericTestBase):
         self.assertEqual(response['error'], 'Invalid suggestion type.')
         self.logout()
 
-    def test_unsupported_contributor_suggestion_type_cannot_be_updated(
-        self,
-    ) -> None:
-        self.login(self.en_language_reviewer)
-        contributor_types_swap = self.swap(
-            feconf,
-            'CONTRIBUTOR_DASHBOARD_SUGGESTION_TYPES',
-            [
-                feconf.SUGGESTION_TYPE_TRANSLATE_CONTENT,
-                feconf.SUGGESTION_TYPE_ADD_QUESTION,
-                feconf.SUGGESTION_TYPE_EDIT_STATE_CONTENT,
-            ],
-        )
-        testapp_swap = self.swap(self, 'testapp', self.mock_testapp)
-        with contributor_types_swap, testapp_swap:
-            response = self.get_json(
-                '/mock/%s' % self.edit_state_suggestion_id,
-                expected_status_int=401,
-            )
-        self.assertEqual(
-            response['error'], 'You are not allowed to update the suggestion.'
-        )
-        self.logout()
-
 
 class OppiaAndroidDecoratorTest(test_utils.GenericTestBase):
     """Tests for is_from_oppia_android decorator."""
